@@ -66,7 +66,8 @@ def create_app(config_name='default'):
     login_manager.session_protection = 'strong'
     
     # Register blueprints
-    from app.routes import auth, main, admin, exercises, equipment, gym, programs, calendar, workout, history, reports, goals, profile
+    from app.routes import auth, main, admin, exercises, equipment, gym, programs, calendar, workout, history, reports, goals, profile, health
+    app.register_blueprint(health.bp)
     app.register_blueprint(auth.bp)
     app.register_blueprint(main.bp)
     app.register_blueprint(admin.bp)
