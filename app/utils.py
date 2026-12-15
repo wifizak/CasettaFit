@@ -1,10 +1,16 @@
 """Utility functions for the application"""
 import os
 import uuid
+from flask import current_app
 from werkzeug.utils import secure_filename
 
 # Allowed file extensions
 ALLOWED_IMAGE_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif'}
+
+
+def upload_dir(kind):
+    """The folder for one kind of upload ('gyms' or 'profiles'), from UPLOAD_FOLDER."""
+    return os.path.join(current_app.config['UPLOAD_FOLDER'], kind)
 
 
 def allowed_file(filename, allowed_extensions=ALLOWED_IMAGE_EXTENSIONS):

@@ -219,3 +219,11 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# Release layout (deploy/): runtime folders beside the code, never in git
+/releases/
+/current
+/deploy.lock
+/data/
+/uploads/
+/backups/

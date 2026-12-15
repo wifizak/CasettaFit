@@ -13,6 +13,16 @@ class Config:
     
     # File upload limits
     MAX_CONTENT_LENGTH = 16 * 1024 * 1024  # 16 MB max file size
+
+    # Where uploaded pictures are kept (gyms/ and profiles/ inside it). They are
+    # served at /static/uploads/. Default: app/static/uploads, as before; a
+    # release sets CASETTAFIT_UPLOAD_DIR to a folder outside the code.
+    UPLOAD_FOLDER = os.environ.get('CASETTAFIT_UPLOAD_DIR') or \
+        os.path.join(basedir, 'static', 'uploads')
+
+    # Production log file. Default: app/logs/casettafit.log, as before.
+    LOG_FILE = os.environ.get('CASETTAFIT_LOG_FILE') or \
+        os.path.join(basedir, 'logs', 'casettafit.log')
     
     # Session configuration - 8 hour timeout
     PERMANENT_SESSION_LIFETIME = timedelta(hours=8)

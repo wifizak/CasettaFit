@@ -4,12 +4,9 @@ from functools import wraps
 from app import db
 from app.models import User, UserProfile
 from app.forms import CreateUserForm, EditUserForm
-from app.utils import save_uploaded_file, delete_uploaded_file
+from app.utils import save_uploaded_file, delete_uploaded_file, upload_dir
 
 bp = Blueprint('admin', __name__, url_prefix='/admin')
-
-# File upload configuration
-UPLOAD_FOLDER = 'static/uploads/profiles'
 
 
 def admin_required(f):
@@ -58,7 +55,7 @@ def create_user():
         
         # Handle profile picture upload
         if form.profile_picture.data:
-            filename = save_uploaded_file(form.profile_picture.data, UPLOAD_FOLDER)
+            filename = save_uploaded_file(form.profile_picture.data, upload_dir('profiles'))
             if filename:
                 profile.profile_picture = filename
         
@@ -98,10 +95,10 @@ def edit_user(user_id):
             
             # Delete old picture if exists
             if profile.profile_picture:
-                delete_uploaded_file(profile.profile_picture, UPLOAD_FOLDER)
+                delete_uploaded_file(profile.profile_picture, upload_dir('profiles'))
             
             # Save new picture using shared utility
-            filename = save_uploaded_file(form.profile_picture.data, UPLOAD_FOLDER)
+            filename = save_uploaded_file(form.profile_picture.data, upload_dir('profiles'))
             if filename:
                 profile.profile_picture = filename
         

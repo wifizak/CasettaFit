@@ -3,7 +3,7 @@ from flask_login import login_required, current_user
 from app import db
 from app.models import UserGym, GymEquipment, GymExercise, MasterExercise, MasterEquipment, GymMembership
 from app.forms import UserGymForm, GymEquipmentForm, GymExerciseForm
-from app.utils import save_uploaded_file, delete_uploaded_file
+from app.utils import save_uploaded_file, delete_uploaded_file, upload_dir
 import json
 
 bp = Blueprint('gym', __name__, url_prefix='/gym')
@@ -39,7 +39,7 @@ def create():
         # Handle picture upload
         picture_url = None
         if form.picture.data:
-            filename = save_uploaded_file(form.picture.data, 'app/static/uploads/gyms')
+            filename = save_uploaded_file(form.picture.data, upload_dir('gyms'))
             if filename:
                 picture_url = f"/static/uploads/gyms/{filename}"
         
@@ -96,12 +96,12 @@ def edit(gym_id):
     if form.validate_on_submit():
         # Handle picture upload
         if form.picture.data:
-            filename = save_uploaded_file(form.picture.data, 'static/uploads/gyms')
+            filename = save_uploaded_file(form.picture.data, upload_dir('gyms'))
             if filename:
                 # Delete old picture if exists
                 if gym.picture_url and gym.picture_url.startswith('/static/uploads/gyms/'):
                     old_file = gym.picture_url.replace('/static/uploads/gyms/', '')
-                    delete_uploaded_file(old_file, 'app/static/uploads/gyms')
+                    delete_uploaded_file(old_file, upload_dir('gyms'))
                 gym.picture_url = f"/static/uploads/gyms/{filename}"
         
         gym.name = form.name.data

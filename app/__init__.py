@@ -7,6 +7,7 @@ from sqlalchemy import event
 from sqlalchemy.engine import Engine
 import json
 import logging
+import os
 
 # Initialize extensions
 db = SQLAlchemy()
@@ -40,11 +41,12 @@ def create_app(config_name='default'):
     # Configure logging
     if not app.debug:
         # Production logging
+        os.makedirs(os.path.dirname(app.config['LOG_FILE']), exist_ok=True)
         logging.basicConfig(
             level=logging.INFO,
             format='%(asctime)s %(levelname)s: %(message)s [in %(pathname)s:%(lineno)d]',
             handlers=[
-                logging.FileHandler('logs/casettafit.log'),
+                logging.FileHandler(app.config['LOG_FILE']),
                 logging.StreamHandler()
             ]
         )

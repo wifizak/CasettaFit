@@ -46,8 +46,8 @@ CasettaFit is a comprehensive fitness tracking platform that helps you plan work
 
 ### Security & Deployment
 - **Self-Hosted**: Keep your fitness data private on your own server
-- **SSL/HTTPS Support**: Secure connections with Let's Encrypt or custom certificates
-- **Production Ready**: Gunicorn + NGINX setup included
+- **SSL/HTTPS Support**: Let's Encrypt certificates through certbot
+- **Production Ready**: Gunicorn + NGINX, deployed as release copies with automatic rollback
 - **Systemd Service**: Auto-start on boot, easy management
 
 ## Screenshots
@@ -132,205 +132,93 @@ Plan and schedule your workouts with the mobile-friendly calendar interface.
   <br><em>Mobile Schedule Planning</em>
 </p>
 
-## Quick Start
+## Where it runs
 
-### Installation
+Casetta Fit runs on aira-cc at https://fit.casettacloud.com. You edit in one folder, every deploy makes a
+fresh copy of a commit, and the service runs whichever copy is live.
 
-1. **Clone the repository**
-```bash
-git clone https://github.com/YOUR_USERNAME/CasettaFit.git /opt/CasettaFit
-cd /opt/CasettaFit/app
-```
+| Path | What | Owner |
+|---|---|---|
+| `/opt/CasettaFit` (today; `/opt/CasettaFit/app` after the clone moves) | the git clone: edit, test and commit here. Nothing runs from it | `aira` |
+| `/opt/CasettaFit/releases/<YYYYmmdd-HHMMSS>-<sha>` | one copy per deploy, never edited. The 4 newest are kept | `aira` |
+| `/opt/CasettaFit/current` | symlink to the live release. systemd and Nginx use only this path | `aira` |
+| `/opt/CasettaFit/data/casettafit.db` | the database (SQLite, WAL) | `casettafit`, 700 |
+| `/opt/CasettaFit/data/before-deploy.db` | online copy of the database taken by the last deploy | `casettafit` |
+| `/opt/CasettaFit/data/logs/casettafit.log` | the app's log file (also in journald) | `casettafit` |
+| `/opt/CasettaFit/uploads/{gyms,profiles}` | uploaded pictures, served at `/static/uploads/` | `casettafit`, 750 |
+| `/etc/casettafit/casettafit.env` | settings and `SECRET_KEY`, read by the unit's `EnvironmentFile=`. Never print or commit it | `root:casettafit`, 640 |
+| `/opt/CasettaFit/deploy.lock` | stops two deploys running at once | `aira` |
 
-2. **Run the installation script**
-```bash
-sudo bash setup.sh
-```
+The app has one service, `casettafit.service`: Gunicorn, 3 workers, user `casettafit`, socket
+`/run/casettafit/gunicorn.sock`. There is no worker, timer, cron job or backup job. Nginx's site is
+`/etc/nginx/sites-available/casettafit`, with logs in `/var/log/nginx/casettafit_access.log` and
+`casettafit_error.log`.
 
-This will:
-- Install Python dependencies
-- Set up the database
-- Create a systemd service
-- Configure NGINX
-- Create an admin user
+### Settings
 
-3. **Configure SSL/HTTPS** (recommended):
-```bash
-sudo bash setup_ssl.sh
-```
+| Variable | What | Default if unset |
+|---|---|---|
+| `SECRET_KEY` | signs sessions | an insecure development key |
+| `DATABASE_URL` | the database | `app/casettafit.db` |
+| `CASETTAFIT_UPLOAD_DIR` | uploaded pictures | `app/static/uploads` |
+| `CASETTAFIT_LOG_FILE` | production log file | `app/logs/casettafit.log` |
 
-### First Login
+`deploy/casettafit.env.example` lists them as used on the server.
 
-- **URL**: https://your-server-ip/ or https://your-domain.com/
-- **Username**: admin
-- **Password**: adminpass
+## Deploy
 
- **Change the admin password immediately after first login!**
-
-## SSL/HTTPS Setup
-
-CasettaFit supports three SSL certificate options. See [SSL_SETUP.md](SSL_SETUP.md) for detailed instructions.
-
-### Option 1: Let's Encrypt (Recommended for Production)
-
-**Automated setup:**
-```bash
-cd /opt/CasettaFit/app
-sudo bash setup_ssl_auto.sh
-```
-
-**Manual setup:**
-```bash
-sudo bash setup_ssl.sh
-# Select option 1
-# Enter your domain name
-```
-
-**Features:**
-- Free trusted SSL certificate
-- Auto-renewal every 90 days
-- No browser warnings
-
-### Option 2: Self-Signed Certificate (Development/Testing)
+After the change is committed (only committed code ships), from the clone, as `aira`:
 
 ```bash
-sudo bash setup_ssl.sh
-# Select option 2
+deploy/deploy.sh
 ```
 
-**Note:** Browsers will show security warnings. Click "Advanced" → "Proceed" to continue.
+It asks for the sudo password once. In order, it: makes the release with `git archive`, builds its `.venv`
+(Python 3.10, `app/requirements.txt`), runs the tests in it, copies the database online to
+`data/before-deploy.db`, runs `flask db upgrade` if the database has an `alembic_version` table, points
+`current` at the release, restarts `casettafit`, and checks `/healthz` through the socket for up to 45
+seconds. If the check fails it points `current` back at the previous release and restarts again.
 
-### Option 3: Custom Certificate Upload
-
-If you have your own SSL certificate:
-```bash
-sudo bash setup_ssl.sh
-# Select option 3
-# Provide paths to your certificate files
-```
-
-For detailed SSL setup instructions, troubleshooting, and certificate management, see **[SSL_SETUP.md](SSL_SETUP.md)**.
-
-## System Service Management
-
-The application runs as a systemd service using Gunicorn as the production WSGI server.
-
-### Quick Commands
+`deploy.sh` replaces the code only. Changes to `deploy/casettafit.service`, `deploy/nginx-casettafit.conf`
+or the settings file are installed by hand:
 
 ```bash
-# Check service status
-sudo systemctl status casettafit.service
-
-# Start/Stop/Restart service
-sudo systemctl start casettafit.service
-sudo systemctl stop casettafit.service
-sudo systemctl restart casettafit.service
-
-# View real-time logs
-sudo journalctl -u casettafit.service -f
+sudo install -m 644 deploy/casettafit.service /etc/systemd/system/casettafit.service
+sudo systemctl daemon-reload && sudo systemctl restart casettafit
+sudo install -m 644 deploy/nginx-casettafit.conf /etc/nginx/sites-available/casettafit
+sudo nginx -t && sudo systemctl reload nginx
 ```
 
-### After Making Code Changes
+### New server
 
 ```bash
-sudo systemctl restart casettafit.service
+sudo deploy/install.sh   # user, folders, settings file with a new SECRET_KEY; unit and Nginx site if missing
+deploy/deploy.sh
 ```
 
-### After Database Migrations
+`install.sh` is safe to run again and never overwrites the settings file, the unit or the Nginx site.
+Certificates come from certbot (`certbot --nginx -d fit.casettacloud.com`).
+
+## Service and logs
 
 ```bash
-cd /opt/CasettaFit
-source app/venv/bin/activate
-flask db upgrade
-sudo systemctl restart casettafit.service
+systemctl status casettafit
+journalctl -u casettafit -n 100 --no-pager
+sudo -u casettafit tail -f /opt/CasettaFit/data/logs/casettafit.log
+readlink /opt/CasettaFit/current     # the live release
 ```
 
-### Application Logs
+Health: `GET /healthz` answers 200 `{"status": "ok"}` or 503 `{"status": "fail"}`, with no sign-in. A
+caller whose `X-Real-IP` is a loopback address also gets `db` and `version` (kept in `app/version.py`).
 
-- **Access Log**: `/opt/CasettaFit/logs/access.log`
-- **Error Log**: `/opt/CasettaFit/logs/error.log`
+## Development and tests
 
 ```bash
-# View logs
-tail -f /opt/CasettaFit/logs/access.log
-tail -f /opt/CasettaFit/logs/error.log
+python3.10 -m venv .venv && .venv/bin/pip install -r app/requirements.txt
+.venv/bin/python -m unittest discover -s app/tests -t . -v
 ```
 
-## Service Configuration
-
-- **Service File**: `/etc/systemd/system/casettafit.service`
-- **Port**: 5000
-- **Workers**: 4 Gunicorn workers
-- **Auto-start**: Enabled on boot
-- **User**: casettalocal
-
-## NGINX Reverse Proxy
-
-The application uses NGINX as a reverse proxy to the Gunicorn application server.
-
-### Configuration
-
-- **Config File**: `/etc/nginx/sites-available/casettafit`
-- **Ports**: 
-  - 80 (HTTP) - Redirects to HTTPS when SSL is configured
-  - 443 (HTTPS) - Primary access when SSL is configured
-- **Max Upload Size**: 10MB
-
-### SSL Configuration
-
-After running the initial setup, configure SSL using:
-```bash
-cd /opt/CasettaFit/app
-sudo bash setup_ssl.sh
-```
-
-See [SSL_SETUP.md](SSL_SETUP.md) for detailed SSL setup instructions.
-
-### Accessing the Application
-
-- **With SSL**: `https://your-domain.com/`
-- **Without SSL**: `http://your-server-ip/`
-
-### NGINX Commands
-
-```bash
-# Test configuration
-sudo nginx -t
-
-# Reload configuration
-sudo systemctl reload nginx
-
-# Restart NGINX
-sudo systemctl restart nginx
-
-# View NGINX logs
-sudo tail -f /var/log/nginx/access.log
-sudo tail -f /var/log/nginx/error.log
-```
-
-## Database Management
-
-### Migrations
-
-### Service Won't Start
-```bash
-# Check detailed status and logs
-sudo systemctl status casettafit.service
-sudo journalctl -u casettafit.service -n 100
-tail -50 /opt/CasettaFit/logs/error.log
-```
-
-### Check Port Usage
-```bash
-sudo netstat -tulpn | grep :5000
-```
-
-### Reload Service Configuration
-After editing `/etc/systemd/system/casettafit.service`:
-```bash
-sudo systemctl daemon-reload
-sudo systemctl restart casettafit.service
-```
+The tests use a temporary database, never the live one.
 
 ## Tech Stack
 
@@ -373,7 +261,6 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 If you encounter any issues or have questions:
 - Open an issue on GitHub
 - Check existing issues for solutions
-- See the troubleshooting section in [SSL_SETUP.md](SSL_SETUP.md)
 
 ## Roadmap
 

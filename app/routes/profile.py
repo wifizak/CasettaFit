@@ -3,12 +3,9 @@ from flask_login import login_required, current_user
 from app import db
 from app.models import UserProfile, User, GymMembership
 from app.forms import UserProfileForm
-from app.utils import save_uploaded_file, delete_uploaded_file
+from app.utils import save_uploaded_file, delete_uploaded_file, upload_dir
 
 bp = Blueprint('profile', __name__, url_prefix='/profile')
-
-# File upload configuration
-UPLOAD_FOLDER = 'static/uploads/profiles'
 
 
 @bp.route('/')
@@ -46,10 +43,10 @@ def edit():
         if form.profile_picture.data:
             # Delete old picture if exists
             if profile.profile_picture:
-                delete_uploaded_file(profile.profile_picture, UPLOAD_FOLDER)
+                delete_uploaded_file(profile.profile_picture, upload_dir('profiles'))
             
             # Save new picture using shared utility
-            filename = save_uploaded_file(form.profile_picture.data, UPLOAD_FOLDER)
+            filename = save_uploaded_file(form.profile_picture.data, upload_dir('profiles'))
             if filename:
                 profile.profile_picture = filename
         
@@ -74,7 +71,7 @@ def remove_picture():
     
     if profile and profile.profile_picture:
         # Delete file using shared utility
-        delete_uploaded_file(profile.profile_picture, UPLOAD_FOLDER)
+        delete_uploaded_file(profile.profile_picture, upload_dir('profiles'))
         
         # Update database
         profile.profile_picture = None
