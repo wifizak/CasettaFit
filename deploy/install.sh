@@ -17,8 +17,9 @@ id -nG www-data | grep -qw casettafit || usermod -aG casettafit www-data
 # Code: releases are made by the clone's owner and only read by the app.
 install -d -o "$OWNER" -m 755 "$BASE" "$BASE/releases"
 # Everything the app writes, outside every release.
-install -d -o casettafit -g casettafit -m 700 "$BASE/data" "$BASE/data/logs"
+install -d -o casettafit -g casettafit -m 700 "$BASE/data"
 install -d -o casettafit -g casettafit -m 750 "$BASE/uploads" "$BASE/uploads/gyms" "$BASE/uploads/profiles"
+install -d -o casettafit -g casettafit -m 750 "$BASE/backups"
 
 # Settings and secrets. A new SECRET_KEY is made once and never printed.
 install -d -o root -g casettafit -m 750 "$ETC"
@@ -39,6 +40,16 @@ if [ ! -e /etc/systemd/system/casettafit.service ]; then
     echo "Installed casettafit.service."
 else
     echo "Kept the existing casettafit.service (install deploy/casettafit.service by hand to switch)."
+fi
+# The nightly backup (flask backup). Installed and enabled if missing, not started: there is no
+# release to back up with until the first deploy.
+if [ ! -e /etc/systemd/system/casettafit-backup.service ]; then
+    install -m 644 deploy/casettafit-backup.service deploy/casettafit-backup.timer /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl enable casettafit-backup.timer
+    echo "Installed and enabled casettafit-backup.timer; start it after the first deploy (README)."
+else
+    echo "Kept the existing casettafit-backup.service and timer."
 fi
 if [ ! -e /etc/nginx/sites-available/casettafit ]; then
     install -m 644 deploy/nginx-casettafit.conf /etc/nginx/sites-available/casettafit

@@ -82,14 +82,21 @@ ln -sfn "$release" "$BASE/current"
 live=yes
 sudo systemctl restart "$UNIT"
 
-# 8. Health, through the app's own socket (www-data can open it; aira can't).
+# 8. Health, through the app's own socket (www-data can open it; aira can't). Asked as a local
+#    caller, so the answer has every part. The release is good when it answers and its database
+#    works: a late backup also makes /healthz fail, but going back to the old code wouldn't fix it.
 healthy() {
+    answer=""
     for _ in $(seq 45); do
-        if sudo -u www-data curl -sf --max-time 2 --unix-socket "$SOCK" http://localhost/healthz >/dev/null; then
+        answer=$(sudo -u www-data curl -s --max-time 2 --unix-socket "$SOCK" \
+            -H 'X-Real-IP: 127.0.0.1' http://localhost/healthz || true)
+        if printf '%s' "$answer" | "$PY" -c 'import json, sys; sys.exit(json.load(sys.stdin).get("db") != "ok")' 2>/dev/null; then
+            echo "Health: $answer"
             return 0
         fi
         sleep 1
     done
+    echo "Last health answer: ${answer:-none}" >&2
     return 1
 }
 

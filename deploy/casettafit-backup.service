@@ -1,0 +1,35 @@
+# Casetta Fit's nightly backup: `flask backup` from app/casetta_ops.py (Casetta app contract, rule 8).
+# Installed as /etc/systemd/system/casettafit-backup.service; started by casettafit-backup.timer.
+# It writes /opt/CasettaFit/backups/backup-<UTC time>.tar.gz (db.sqlite3 and uploads/) and
+# integrity.json, keeps the newest 14, and exits non-zero on any failure.
+[Unit]
+Description=Casetta Fit backup (flask backup)
+# A failed backup is retried twice, 5 minutes apart, then left failed until the next night.
+StartLimitIntervalSec=1h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+User=casettafit
+Group=casettafit
+WorkingDirectory=/opt/CasettaFit/current/app
+Environment="PATH=/opt/CasettaFit/current/.venv/bin:/usr/bin:/bin"
+Environment="PYTHONPATH=/opt/CasettaFit/current"
+Environment="PYTHONDONTWRITEBYTECODE=1"
+Environment="FLASK_APP=wsgi.py"
+EnvironmentFile=/etc/casettafit/casettafit.env
+ExecStart=/opt/CasettaFit/current/.venv/bin/flask backup
+Restart=on-failure
+RestartSec=5min
+TimeoutStartSec=30min
+UMask=0027
+Nice=10
+IOSchedulingClass=idle
+
+# Hardening: it reads the code and uploads, and writes only backups/. data/ is writable because
+# SQLite needs the database's -shm file to read a WAL database, even read-only.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/CasettaFit/data /opt/CasettaFit/backups

@@ -139,29 +139,34 @@ fresh copy of a commit, and the service runs whichever copy is live.
 
 | Path | What | Owner |
 |---|---|---|
-| `/opt/CasettaFit` (today; `/opt/CasettaFit/app` after the clone moves) | the git clone: edit, test and commit here. Nothing runs from it | `aira` |
+| `/opt/CasettaFit/app` | the git clone: edit, test and commit here. Nothing runs from it | `aira` |
 | `/opt/CasettaFit/releases/<YYYYmmdd-HHMMSS>-<sha>` | one copy per deploy, never edited. The 4 newest are kept | `aira` |
 | `/opt/CasettaFit/current` | symlink to the live release. systemd and Nginx use only this path | `aira` |
 | `/opt/CasettaFit/data/casettafit.db` | the database (SQLite, WAL) | `casettafit`, 700 |
 | `/opt/CasettaFit/data/before-deploy.db` | online copy of the database taken by the last deploy | `casettafit` |
-| `/opt/CasettaFit/data/logs/casettafit.log` | the app's log file (also in journald) | `casettafit` |
 | `/opt/CasettaFit/uploads/{gyms,profiles}` | uploaded pictures, served at `/static/uploads/` | `casettafit`, 750 |
+| `/opt/CasettaFit/backups/` | nightly backups: `backup-<UTC time>.tar.gz` (`db.sqlite3` and `uploads/`), `integrity.json`; 14 kept | `casettafit`, 750 |
 | `/etc/casettafit/casettafit.env` | settings and `SECRET_KEY`, read by the unit's `EnvironmentFile=`. Never print or commit it | `root:casettafit`, 640 |
 | `/opt/CasettaFit/deploy.lock` | stops two deploys running at once | `aira` |
 
-The app has one service, `casettafit.service`: Gunicorn, 3 workers, user `casettafit`, socket
-`/run/casettafit/gunicorn.sock`. There is no worker, timer, cron job or backup job. Nginx's site is
+The web app is one service, `casettafit.service`: Gunicorn, 3 workers, user `casettafit`, socket
+`/run/casettafit/gunicorn.sock`. `casettafit-backup.timer` runs `casettafit-backup.service` (`flask backup`)
+every night at 04:15 Chicago time. There is no worker. Nginx's site is
 `/etc/nginx/sites-available/casettafit`, with logs in `/var/log/nginx/casettafit_access.log` and
-`casettafit_error.log`.
+`casettafit_error.log`. The app logs only to stdout, so its log is journald's.
 
 ### Settings
 
 | Variable | What | Default if unset |
 |---|---|---|
 | `SECRET_KEY` | signs sessions | an insecure development key |
-| `DATABASE_URL` | the database | `app/casettafit.db` |
-| `CASETTAFIT_UPLOAD_DIR` | uploaded pictures | `app/static/uploads` |
-| `CASETTAFIT_LOG_FILE` | production log file | `app/logs/casettafit.log` |
+| `CASETTA_DATABASE` | the database file | `app/casettafit.db` |
+| `CASETTA_BACKUP_DIR` | where `flask backup` writes, and `/healthz` and `/metrics` look | none: no backup part in `/healthz` |
+| `CASETTA_UPLOAD_DIR` | uploaded pictures | `app/static/uploads` |
+
+The `CASETTA_*` names are the same in every Casetta app. The old names still work while a settings file
+has them: `DATABASE_URL` (a SQLAlchemy URL, which wins over `CASETTA_DATABASE`) and `CASETTAFIT_UPLOAD_DIR`.
+`CASETTAFIT_LOG_FILE` is no longer read.
 
 `deploy/casettafit.env.example` lists them as used on the server.
 
@@ -177,13 +182,16 @@ It asks for the sudo password once. In order, it: makes the release with `git ar
 (Python 3.10, `app/requirements.txt`), runs the tests in it, copies the database online to
 `data/before-deploy.db`, runs `flask db upgrade` if the database has an `alembic_version` table, points
 `current` at the release, restarts `casettafit`, and checks `/healthz` through the socket for up to 45
-seconds. If the check fails it points `current` back at the previous release and restarts again.
+seconds, as a local caller, until its `db` part is `ok` (it prints the whole answer). If the check fails it
+points `current` back at the previous release and restarts again. A late backup alone doesn't make it go
+back: older code wouldn't fix that.
 
 `deploy.sh` replaces the code only. Changes to `deploy/casettafit.service`, `deploy/nginx-casettafit.conf`
 or the settings file are installed by hand:
 
 ```bash
 sudo install -m 644 deploy/casettafit.service /etc/systemd/system/casettafit.service
+sudo install -m 644 deploy/casettafit-backup.service deploy/casettafit-backup.timer /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl restart casettafit
 sudo install -m 644 deploy/nginx-casettafit.conf /etc/nginx/sites-available/casettafit
 sudo nginx -t && sudo systemctl reload nginx
@@ -192,8 +200,9 @@ sudo nginx -t && sudo systemctl reload nginx
 ### New server
 
 ```bash
-sudo deploy/install.sh   # user, folders, settings file with a new SECRET_KEY; unit and Nginx site if missing
+sudo deploy/install.sh   # user, folders, settings file with a new SECRET_KEY; units and Nginx site if missing
 deploy/deploy.sh
+sudo systemctl start casettafit-backup.service casettafit-backup.timer   # first backup, then nightly
 ```
 
 `install.sh` is safe to run again and never overwrites the settings file, the unit or the Nginx site.
@@ -203,13 +212,55 @@ Certificates come from certbot (`certbot --nginx -d fit.casettacloud.com`).
 
 ```bash
 systemctl status casettafit
-journalctl -u casettafit -n 100 --no-pager
-sudo -u casettafit tail -f /opt/CasettaFit/data/logs/casettafit.log
+journalctl -u casettafit -n 100 --no-pager     # the app's log (stdout only)
+journalctl -u casettafit-backup -n 20 --no-pager
+systemctl list-timers casettafit-backup.timer
 readlink /opt/CasettaFit/current     # the live release
 ```
 
-Health: `GET /healthz` answers 200 `{"status": "ok"}` or 503 `{"status": "fail"}`, with no sign-in. A
-caller whose `X-Real-IP` is a loopback address also gets `db` and `version` (kept in `app/version.py`).
+Each app log line is `<time> <LEVEL> <logger> request=<id>: <message>`. The ID is the request's
+`X-Request-ID`, set by Nginx and sent back in the response, so one request can be followed from
+Nginx's log to the app's. Health and metrics: see "Casetta Ops".
+
+## Casetta Ops
+
+Casetta Ops watches Fit by the Casetta app contract, version 2. `app/casetta_ops.py` and
+`app/static/js/ops-beacon.js` are copies of Ops' originals (`client/` in Casetta Ops). **Never edit them
+here**: a change goes into Ops' original, and every app gets the new copy. `create_app` wires them up
+with Fit's event list (`OPS_EVENTS` in `app/__init__.py`), its database and its uploads.
+
+- **`GET /healthz`**, no sign-in: 200 `{"status": "ok"}` or 503 `{"status": "fail"}`, `Cache-Control: no-store`.
+  A caller whose `X-Real-IP` is loopback also gets `db` (a real query), `backup` (the newest backup is under
+  36 hours old; only when `CASETTA_BACKUP_DIR` is set) and `version` (`app/version.py`). Cached 15 s.
+- **`GET /metrics`**, Prometheus text, for loopback callers only; anyone else gets 404, from Nginx and the
+  app. Database and WAL size, last write, the last integrity check, the newest backup, uploads size and
+  the event totals below. No metric counts people.
+- **Request ID**: Nginx sets `X-Request-ID` on every request it passes on; the app logs it and sends it back.
+- **Page timer**: `ops-beacon.js`, loaded by `base.html`, posts the seconds a page was on screen to
+  `/_ops/b`, which Nginx's `casettaops.conf` snippet answers (the app never sees it).
+- **Backups**: `flask backup`, nightly from `casettafit-backup.timer`. SQLite's online backup, checked with
+  `PRAGMA integrity_check`, plus uploads, into `/opt/CasettaFit/backups/`. 14 kept. `data/before-deploy.db`
+  is separate: the copy each deploy takes just before migrating.
+
+### Events
+
+Running totals in the `ops_counters` table (migration `a1c3e5f7b9d2`), each counted in the same transaction
+as the event itself with `count_event(db.session, name)`. Every event in the list is reported, from 0.
+
+| Event | Counted when |
+|---|---|
+| `sign_in` | someone signs in |
+| `sign_in_failed` | a sign-in is refused: unknown name, wrong password, or a deactivated account |
+| `program_scheduled` | a program is put on the calendar (a refused, conflicting one isn't counted) |
+| `workout_started` | a new workout session starts, from the calendar or standalone (not when one is resumed) |
+| `set_logged` | a new set is logged in a live workout (correcting a logged set isn't counted) |
+| `workout_completed` | a workout session is finished (once, even if the page sends it again) |
+
+To add one: add its name to `OPS_EVENTS`, call `count_event` where it happens, add a test in
+`app/tests/test_events.py` and a row here.
+
+Pages that call the server on a timer, which aren't page views: `/workout/api/session/<id>/update-duration`
+(every 10 s during a live workout), `/sw.js` (the service worker's update check, every 60 s) and `/_ops/b`.
 
 ## Development and tests
 

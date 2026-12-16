@@ -1,0 +1,11 @@
+# Runs casettafit-backup.service every night. Installed as /etc/systemd/system/casettafit-backup.timer.
+# Persistent: a night missed while the server was off runs at the next boot.
+[Unit]
+Description=Nightly Casetta Fit backup
+
+[Timer]
+OnCalendar=*-*-* 04:15:00 America/Chicago
+Persistent=true
+
+[Install]
+WantedBy=timers.target
