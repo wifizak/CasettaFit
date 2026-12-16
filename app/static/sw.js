@@ -1,7 +1,7 @@
-// CasettaFit Service Worker - v1.1.7
-const CACHE_VERSION = 'casettafit-v1.1.7';
-const STATIC_CACHE = 'casettafit-static-v1.1.7';
-const DYNAMIC_CACHE = 'casettafit-dynamic-v1.1.7';
+// CasettaFit Service Worker - v1.1.8
+const CACHE_VERSION = 'casettafit-v1.1.8';
+const STATIC_CACHE = 'casettafit-static-v1.1.8';
+const DYNAMIC_CACHE = 'casettafit-dynamic-v1.1.8';
 
 // Assets to cache immediately on install (conservative approach)
 const CRITICAL_ASSETS = [

@@ -330,6 +330,9 @@
     
     <!-- PWA Registration -->
     <script src="{{ url_for('static', filename='js/pwa.js') }}" defer></script>
+
+    <!-- Casetta Ops page timer: seconds on screen, sent to /_ops/b (answered by Nginx) -->
+    <script src="{{ url_for('static', filename='js/ops-beacon.js') }}" defer></script>
     
     {% block extra_js %}{% endblock %}
 </body>

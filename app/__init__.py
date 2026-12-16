@@ -3,11 +3,22 @@ from flask_sqlalchemy import SQLAlchemy
 from flask_migrate import Migrate
 from flask_login import LoginManager
 from app.config import config
+from app.casetta_ops import CasettaOps, configure_logging
 from sqlalchemy import event
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, make_url
 import json
 import logging
-import os
+
+# Every event Casetta Ops counts (README "Casetta Ops"). count_event() is called with one
+# of these names, in the same transaction as the event. Events only, never people.
+OPS_EVENTS = (
+    'sign_in',
+    'sign_in_failed',
+    'program_scheduled',
+    'workout_started',
+    'set_logged',
+    'workout_completed',
+)
 
 # Initialize extensions
 db = SQLAlchemy()
@@ -33,30 +44,32 @@ def set_sqlite_pragma(dbapi_conn, connection_record):
     cursor.close()
 
 
+def _sqlite_file(url):
+    """The file path of a SQLite database URL, or None for any other database."""
+    url = make_url(url)
+    if url.get_backend_name() != 'sqlite' or url.database in (None, '', ':memory:'):
+        return None
+    return url.database
+
+
 def create_app(config_name='default'):
     """Application factory pattern"""
     app = Flask(__name__)
     app.config.from_object(config[config_name])
-    
-    # Configure logging
-    if not app.debug:
-        # Production logging
-        os.makedirs(os.path.dirname(app.config['LOG_FILE']), exist_ok=True)
-        logging.basicConfig(
-            level=logging.INFO,
-            format='%(asctime)s %(levelname)s: %(message)s [in %(pathname)s:%(lineno)d]',
-            handlers=[
-                logging.FileHandler(app.config['LOG_FILE']),
-                logging.StreamHandler()
-            ]
-        )
-        app.logger.setLevel(logging.INFO)
-        app.logger.info('CasettaFit startup')
-    else:
-        # Development logging
-        logging.basicConfig(level=logging.DEBUG)
-        app.logger.setLevel(logging.DEBUG)
-    
+
+    # Logs: stdout only (journald), in the Casetta format with the request ID. Tests keep
+    # Python's default so their output stays quiet.
+    if not app.testing:
+        configure_logging(logging.DEBUG if app.debug else logging.INFO)
+        if not app.debug:
+            app.logger.info('CasettaFit startup')
+
+    # Casetta Ops: /healthz, /metrics, request IDs, flask backup. Its database and uploads
+    # are the app's own, so they always agree with the settings the app uses.
+    app.config['CASETTA_DATABASE'] = _sqlite_file(app.config['SQLALCHEMY_DATABASE_URI'])
+    app.config['CASETTA_UPLOAD_DIR'] = app.config['UPLOAD_FOLDER']
+    CasettaOps(app, events=OPS_EVENTS)
+
     # Initialize extensions with app
     db.init_app(app)
     migrate.init_app(app, db, directory='app/migrations')
@@ -68,8 +81,7 @@ def create_app(config_name='default'):
     login_manager.session_protection = 'strong'
     
     # Register blueprints
-    from app.routes import auth, main, admin, exercises, equipment, gym, programs, calendar, workout, history, reports, goals, profile, health
-    app.register_blueprint(health.bp)
+    from app.routes import auth, main, admin, exercises, equipment, gym, programs, calendar, workout, history, reports, goals, profile
     app.register_blueprint(auth.bp)
     app.register_blueprint(main.bp)
     app.register_blueprint(admin.bp)

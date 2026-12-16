@@ -1,6 +1,7 @@
 from flask import Blueprint, render_template, jsonify, request, redirect, url_for
 from flask_login import login_required, current_user
 from app import db
+from app.casetta_ops import count_event
 from app.models import (
     WorkoutSession, WorkoutSet, ScheduledDay, MasterExercise,
     ProgramExercise, InstanceExerciseWeight, ProgramDay, ProgramSeries, ProgramInstance
@@ -42,6 +43,7 @@ def start_workout(scheduled_day_id):
         started_at=datetime.utcnow()
     )
     db.session.add(session)
+    count_event(db.session, 'workout_started')
     db.session.commit()
     
     return redirect(url_for('workout.execute_workout', session_id=session.id))
@@ -57,6 +59,7 @@ def start_standalone():
         started_at=datetime.utcnow()
     )
     db.session.add(session)
+    count_event(db.session, 'workout_started')
     db.session.commit()
     
     return redirect(url_for('workout.execute_workout', session_id=session.id))
@@ -259,6 +262,7 @@ def log_set(session_id):
             completed_at=datetime.utcnow()
         )
         db.session.add(workout_set)
+        count_event(db.session, 'set_logged')
     
     db.session.commit()
     
@@ -342,6 +346,9 @@ def complete_workout(session_id):
     data = request.json
     notes = data.get('notes', '')
     
+    # Counted once per workout: completing it again (the page can resend) only updates it.
+    if not session.is_completed:
+        count_event(db.session, 'workout_completed')
     session.is_completed = True
     session.completed_at = datetime.utcnow()
     session.notes = notes

@@ -3,6 +3,7 @@ from flask_login import login_user, logout_user, current_user
 from urllib.parse import urlparse
 from datetime import datetime
 from app import db
+from app.casetta_ops import count_event
 from app.models import User
 from app.forms import LoginForm
 
@@ -20,15 +21,20 @@ def login():
         user = User.query.filter_by(username=form.username.data).first()
         
         if user is None or not user.check_password(form.password.data):
+            count_event(db.session, 'sign_in_failed')
+            db.session.commit()
             flash('Invalid username or password', 'danger')
             return redirect(url_for('auth.login'))
         
         if not user.is_active:
+            count_event(db.session, 'sign_in_failed')
+            db.session.commit()
             flash('Your account has been deactivated. Please contact an administrator.', 'danger')
             return redirect(url_for('auth.login'))
         
         # Update last login
         user.last_login = datetime.utcnow()
+        count_event(db.session, 'sign_in')
         db.session.commit()
         
         login_user(user, remember=form.remember_me.data)

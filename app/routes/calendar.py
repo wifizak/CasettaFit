@@ -2,6 +2,7 @@ from flask import Blueprint, render_template, request, jsonify, redirect, url_fo
 from flask_login import login_required, current_user
 from datetime import datetime, date, timedelta
 from app import db
+from app.casetta_ops import count_event
 from app.models import Program, ProgramWeek, ProgramDay, ProgramSeries, ProgramExercise, ScheduledDay, ProgramInstance, InstanceExerciseWeight, WorkoutSession, WorkoutSet
 from sqlalchemy.orm import joinedload
 import json
@@ -163,6 +164,7 @@ def schedule_program():
         )
         db.session.add(scheduled_day)
     
+    count_event(db.session, 'program_scheduled')
     db.session.commit()
     return jsonify({'success': True})
 

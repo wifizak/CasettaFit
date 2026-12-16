@@ -788,3 +788,13 @@ class SkippedExercise(db.Model):
     
     def __repr__(self):
         return f'<SkippedExercise session={self.workout_session_id} exercise={self.exercise_id}>'
+
+
+# Casetta Ops event counts: one row per kind of event, with its running total. Written only by
+# app.casetta_ops.count_event(); read by /metrics. Made in production by the migration
+# a1c3e5f7b9d2 from OPS_COUNTERS_DDL; declared here so db.create_all() and autogenerate know it.
+ops_counters = db.Table(
+    'ops_counters',
+    db.Column('event', db.Text, primary_key=True),
+    db.Column('total', db.Integer, nullable=False),
+)

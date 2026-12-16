@@ -1,7 +1,7 @@
-"""Tests for where the app writes files: the upload folder and the log file.
+"""Tests for where the app reads and writes files: the database, the upload folder, and logs.
 
-A release is read-only to the app, so both come from settings. The defaults are
-the old in-code paths, so the one-folder layout keeps working unchanged.
+A release is read-only to the app, so paths come from settings. The defaults are
+the old in-code paths, for development. Logs go only to stdout (journald).
 
 Run from the repo root:
     .venv/bin/python -m unittest discover -s app/tests -t . -v
@@ -30,36 +30,59 @@ class DefaultPathsTests(unittest.TestCase):
     def test_upload_folder_default_is_app_static_uploads(self):
         self.assertEqual(Config.UPLOAD_FOLDER, os.path.join(PACKAGE_DIR, 'static', 'uploads'))
 
-    def test_log_file_default_is_app_logs(self):
-        self.assertEqual(Config.LOG_FILE, os.path.join(PACKAGE_DIR, 'logs', 'casettafit.log'))
+    def test_no_log_file_setting(self):
+        self.assertFalse(hasattr(Config, 'LOG_FILE'))
 
 
 class SettingsFromEnvironmentTests(unittest.TestCase):
     """The settings file's variables are read, in a fresh process like Gunicorn's."""
 
-    def test_production_app_uses_configured_paths(self):
+    SCRIPT = ("from app import create_app\n"
+              "app = create_app('production')\n"
+              "for key in ('UPLOAD_FOLDER', 'SQLALCHEMY_DATABASE_URI', 'CASETTA_DATABASE',\n"
+              "            'CASETTA_UPLOAD_DIR', 'CASETTA_BACKUP_DIR'):\n"
+              "    print('SETTING', key, app.config[key])\n")
+
+    def run_production(self, tmp, **settings):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(('CASETTA', 'DATABASE_URL'))}
+        env.update(PYTHONPATH=REPO_ROOT, **settings)
+        result = subprocess.run([sys.executable, '-c', self.SCRIPT], cwd=tmp, env=env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        found = dict(line.split(' ', 2)[1:] for line in result.stdout.splitlines()
+                     if line.startswith('SETTING '))
+        return found, result
+
+    def test_casetta_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
-            log_file = os.path.join(tmp, 'logs', 'casettafit.log')
-            env = dict(os.environ,
-                       PYTHONPATH=REPO_ROOT,
-                       DATABASE_URL='sqlite:///' + os.path.join(tmp, 'db.sqlite'),
-                       CASETTAFIT_UPLOAD_DIR=os.path.join(tmp, 'uploads'),
-                       CASETTAFIT_LOG_FILE=log_file)
-            script = ("from app import create_app\n"
-                      "app = create_app('production')\n"
-                      "print(app.config['UPLOAD_FOLDER'])\n"
-                      "print(app.config['SQLALCHEMY_DATABASE_URI'])\n")
-            result = subprocess.run([sys.executable, '-c', script], cwd=tmp, env=env,
-                                    capture_output=True, text=True, timeout=60)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            lines = result.stdout.split()
-            self.assertEqual(lines[0], os.path.join(tmp, 'uploads'))
-            self.assertEqual(lines[1], 'sqlite:///' + os.path.join(tmp, 'db.sqlite'))
-            # The log directory is created and the startup line lands in the configured file.
-            with open(log_file) as f:
-                self.assertIn('CasettaFit startup', f.read())
-            # Nothing else was written in the working folder (no db, no uploads, no relative logs).
-            self.assertEqual(sorted(os.listdir(tmp)), ['logs'])
+            database = os.path.join(tmp, 'data', 'casettafit.db')
+            found, result = self.run_production(
+                tmp,
+                CASETTA_DATABASE=database,
+                CASETTA_UPLOAD_DIR=os.path.join(tmp, 'uploads'),
+                CASETTA_BACKUP_DIR=os.path.join(tmp, 'backups'))
+            self.assertEqual(found['UPLOAD_FOLDER'], os.path.join(tmp, 'uploads'))
+            self.assertEqual(found['CASETTA_UPLOAD_DIR'], os.path.join(tmp, 'uploads'))
+            self.assertEqual(found['SQLALCHEMY_DATABASE_URI'], 'sqlite:///' + database)
+            self.assertEqual(found['CASETTA_DATABASE'], database)
+            self.assertEqual(found['CASETTA_BACKUP_DIR'], os.path.join(tmp, 'backups'))
+            # Logs go to stdout, in the Casetta format, and nothing is written in the working folder.
+            self.assertRegex(result.stdout,
+                             r'(?m)^\d{4}-\d\d-\d\d [\d:,]+ INFO app request=-: CasettaFit startup$')
+            self.assertEqual(os.listdir(tmp), [])
+
+    def test_old_names_still_work(self):
+        # The settings file before the switch: DATABASE_URL and CASETTAFIT_UPLOAD_DIR, no backups.
+        with tempfile.TemporaryDirectory() as tmp:
+            database = os.path.join(tmp, 'db.sqlite')
+            found, _ = self.run_production(
+                tmp,
+                DATABASE_URL='sqlite:///' + database,
+                CASETTAFIT_UPLOAD_DIR=os.path.join(tmp, 'uploads'))
+            self.assertEqual(found['UPLOAD_FOLDER'], os.path.join(tmp, 'uploads'))
+            self.assertEqual(found['CASETTA_UPLOAD_DIR'], os.path.join(tmp, 'uploads'))
+            self.assertEqual(found['CASETTA_DATABASE'], database)
+            self.assertEqual(found['CASETTA_BACKUP_DIR'], 'None')
 
 
 class UploadFolderTests(unittest.TestCase):
