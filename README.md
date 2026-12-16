@@ -139,6 +139,7 @@ fresh copy of a commit, and the service runs whichever copy is live.
 
 | Path | What | Owner |
 |---|---|---|
+| `/opt/CasettaFit` | the app's folder (not a repo). `CLAUDE.md` and `.claude/` here are Claude Code's, kept outside git | `aira` |
 | `/opt/CasettaFit/app` | the git clone: edit, test and commit here. Nothing runs from it | `aira` |
 | `/opt/CasettaFit/releases/<YYYYmmdd-HHMMSS>-<sha>` | one copy per deploy, never edited. The 4 newest are kept | `aira` |
 | `/opt/CasettaFit/current` | symlink to the live release. systemd and Nginx use only this path | `aira` |
@@ -172,41 +173,44 @@ has them: `DATABASE_URL` (a SQLAlchemy URL, which wins over `CASETTA_DATABASE`) 
 
 ## Deploy
 
-After the change is committed (only committed code ships), from the clone, as `aira`:
+A deploy is one command. After the change is committed and pushed, from the clone, as `aira`:
 
 ```bash
-deploy/deploy.sh
+cd /opt/CasettaFit/app && deploy/deploy.sh
 ```
 
-It asks for the sudo password once. In order, it: makes the release with `git archive`, builds its `.venv`
-(Python 3.10, `app/requirements.txt`), runs the tests in it, copies the database online to
-`data/before-deploy.db`, runs `flask db upgrade` if the database has an `alembic_version` table, points
-`current` at the release, restarts `casettafit`, and checks `/healthz` through the socket for up to 45
-seconds, as a local caller, until its `db` part is `ok` (it prints the whole answer). If the check fails it
-points `current` back at the previous release and restarts again. A late backup alone doesn't make it go
-back: older code wouldn't fix that.
+It asks for the sudo password once, prints a numbered line per stage, and ends with `Live: <release>`:
 
-`deploy.sh` replaces the code only. Changes to `deploy/casettafit.service`, `deploy/nginx-casettafit.conf`
-or the settings file are installed by hand:
+1. **Building**: a release from `git archive HEAD`, its own `.venv` (Python 3.10, `app/requirements.txt`),
+   and the tests inside it. If they fail, the release is deleted and nothing has changed.
+2. **System files**: `sudo <release>/deploy/install.sh` (below). If `nginx -t` fails, the site is put back,
+   and Fit still runs the previous release.
+3. **Switching**: stops `casettafit`, copies the database online to `data/before-deploy.db` (checked with
+   `PRAGMA integrity_check`), runs `flask db upgrade` as `casettafit`, points `current` at the release, and
+   starts `casettafit` and the backup timer. Fit is down for those few seconds.
+4. **Health check**: `/healthz` through the socket, as a local caller, for up to 45 s, until `db` is `ok`.
+   Healthy: the 4 newest releases are kept. Not healthy, or a failed migration: the database copy and the
+   previous release go back, and it says so. A late backup alone doesn't make it go back.
 
-```bash
-sudo install -m 644 deploy/casettafit.service /etc/systemd/system/casettafit.service
-sudo install -m 644 deploy/casettafit-backup.service deploy/casettafit-backup.timer /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl restart casettafit
-sudo install -m 644 deploy/nginx-casettafit.conf /etc/nginx/sites-available/casettafit
-sudo nginx -t && sudo systemctl reload nginx
-```
+**System files change only through `deploy/`.** The units (`casettafit.service`,
+`casettafit-backup.service`, `casettafit-backup.timer`) and the Nginx site (`nginx-casettafit.conf`) in the
+repo are the installed ones. `install.sh` installs each one that differs and prints the difference first,
+reloads systemd only when a unit changed, and reloads Nginx only when the site changed and `nginx -t`
+passes. Never edit `/etc/systemd/system/casettafit*` or `/etc/nginx/sites-available/casettafit` by hand; a
+change is a commit. The settings file (`/etc/casettafit/casettafit.env`) is the one exception: it is
+created once and never read or overwritten, so a new setting is added with `sudoedit`, and its name goes
+into `deploy/casettafit.env.example`.
 
 ### New server
 
 ```bash
-sudo deploy/install.sh   # user, folders, settings file with a new SECRET_KEY; units and Nginx site if missing
+sudo deploy/install.sh   # user, folders, settings file with a new SECRET_KEY, units, Nginx site
 deploy/deploy.sh
-sudo systemctl start casettafit-backup.service casettafit-backup.timer   # first backup, then nightly
+sudo systemctl start casettafit-backup.service   # the first backup, instead of waiting for 04:15
 ```
 
-`install.sh` is safe to run again and never overwrites the settings file, the unit or the Nginx site.
-Certificates come from certbot (`certbot --nginx -d fit.casettacloud.com`).
+Get the certificate before the first `install.sh`, without letting certbot edit the site
+(`certbot certonly --nginx -d fit.casettacloud.com`): the repo's site already has the certificate lines.
 
 ## Service and logs
 
